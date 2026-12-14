@@ -1,0 +1,38 @@
+# Versions are the ones every number in the paper was produced with.
+# lm-eval is pinned hardest: 0.4.3 is the harness version the rotation-
+# quantization literature reports against, and accuracy is not comparable
+# across harness majors.
+torch==2.4.1
+transformers==5.2.0
+tokenizers==0.22.2
+datasets==2.21.0
+accelerate==1.12.0
+safetensors==0.4.3
+numpy==2.2.6
+sentencepiece==0.2.1
+lm-eval==0.4.3
+
+# Pulled in by the evaluation harness and the quantizer backbones.
+einops
+evaluate
+peft
+sacrebleu
+rouge_score
+scikit-learn
+nltk
+jsonlines
+sqlitedict
+pytablewriter
+portalocker
+tabulate
+tqdm
+pybind11
+ninja
+glog
+scipy
+packaging
+
+# Some upstream submodules import these at module scope; nothing in this repo
+# uses them.
+torchaudio
+torchvision

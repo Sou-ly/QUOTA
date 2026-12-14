@@ -1,0 +1,291 @@
+diff --git a/slim-llm/export_fakequant.py b/slim-llm/export_fakequant.py
+new file mode 100644
+index 0000000..7906535
+--- /dev/null
++++ b/slim-llm/export_fakequant.py
+@@ -0,0 +1,74 @@
++"""Fake-quant exporter + independent bit-accounting verifier for the SliM-LLM
++head-to-head (added, not upstream).
++
++SliM-LLM writes the dequantized (fp16 "fake-quant") weights back in place into
++each nn.Linear during fasterquant. This module dumps the resulting model as a
++plain fp16 state_dict (.pth) whose keys are `model.layers.<i>.<...>.weight`,
++directly loadable by our evaluator:
++
++    experiments/ppl_eval.py  --mode uniform --checkpoint X.pth
++    experiments/eval_tasks.py --mode uniform --checkpoint X.pth
++
++(gptq_utils._load_state_dict accepts a plain state_dict, applied via
++model.load_state_dict(sd, strict=False) on a fresh fp16 base model, so the
++non-linear tensors -- embeddings, norms, lm_head -- stay fp16 from the base.)
++
++It also provides verify_avg_bits(): an INDEPENDENT recomputation of the realized
++average bits-per-weight from the per-128-group bit assignment, under the SAME
++accounting our diff_search.py uses (params-weighted mean of the NOMINAL quant
++bit-width per group; the fp16 group scale/zero side information is excluded --
++it is identical on both sides at group size 128 and cancels).
++"""
++import os
++import torch
++
++
++@torch.no_grad()
++def save_fakequant_state_dict(model, path):
++    """Save model.state_dict() as a plain fp16 .pth (fake-quant weights in place)."""
++    d = os.path.dirname(os.path.abspath(path))
++    if d and not os.path.exists(d):
++        os.makedirs(d, exist_ok=True)
++    sd = {k: v.detach().to("cpu", torch.float16) for k, v in model.state_dict().items()}
++    torch.save(sd, path)
++    print(f"[export] wrote fake-quant state_dict ({len(sd)} tensors) -> {path}")
++    return path
++
++
++@torch.no_grad()
++def verify_avg_bits(model, mixed_block_precision, groupsize=128):
++    """Recompute realized avg bits-per-weight from the per-group assignment.
++
++    mixed_block_precision[layer_idx][name] is a list of the nominal per-group
++    bit-widths (e.g. [2,2,3,2,...]) produced by SliMGPTQ.fasterquant, and `name`
++    is the find_layers key relative to model.model.layers[layer_idx].
++    """
++    total_bits = 0.0
++    total_w = 0.0
++    layers = model.model.layers
++    for i, per_name in mixed_block_precision.items():
++        submods = dict(layers[i].named_modules())
++        for name, block_bits in per_name.items():
++            if not block_bits:
++                continue
++            mod = submods[name]
++            rows, cols = mod.weight.shape
++            for g, bit in enumerate(block_bits):
++                col_st = g * groupsize
++                ncol = min(groupsize, cols - col_st)
++                w = rows * ncol
++                total_bits += float(bit) * w
++                total_w += w
++    return total_bits / total_w if total_w > 0 else float("nan")
++
++
++if __name__ == "__main__":
++    # Convert a SliM-LLM save_pretrained() HF directory into a plain .pth.
++    import argparse
++    import transformers
++    ap = argparse.ArgumentParser()
++    ap.add_argument("hf_dir", help="dir written by run.py --save (no --pack)")
++    ap.add_argument("out_pth")
++    a = ap.parse_args()
++    m = transformers.AutoModelForCausalLM.from_pretrained(a.hf_dir, torch_dtype=torch.float16)
++    save_fakequant_state_dict(m, a.out_pth)
+diff --git a/slim-llm/run.py b/slim-llm/run.py
+index 2693301..9a1c1fc 100644
+--- a/slim-llm/run.py
++++ b/slim-llm/run.py
+@@ -3,6 +3,7 @@ import time
+ import torch
+ import torch.nn as nn
+ import tqdm
++import slim_gptq
+ from slim_gptq import SliMGPTQ
+ from utils.mixed_quantizer import Quantizer
+ from modelutils import find_layers
+@@ -146,7 +147,8 @@ def quant_sequential(model, dataloader, dev, saved_block_precision):
+                 layer_index=index,
+                 salient_block = args.salient_block,
+                 nonsalient_block = args.nonsalient_block,
+-                bit_width = int(args.low_quant_method[0])
++                bit_width = int(args.low_quant_method[0]),
++                target_avg_bits = args.target_avg_bits,
+             )
+ 
+         def add_batch(name):
+@@ -164,7 +166,9 @@ def quant_sequential(model, dataloader, dev, saved_block_precision):
+             h.remove()
+ 
+         # for Activation Aware mixed-precision blocks determination
+-        if saved_block_precision is None and args.salient_block == -1:
++        # (skipped for --target_avg_bits: the fractional promote-only path uses the
++        #  static salience ranking and does not need the per-sample error search)
++        if saved_block_precision is None and args.salient_block == -1 and args.target_avg_bits is None:
+             for name in gptq:
+                 gptq[name].get_salience(blocksize=args.groupsize)
+ 
+@@ -214,7 +218,7 @@ def quant_sequential(model, dataloader, dev, saved_block_precision):
+         os.makedirs(os.path.dirname(save_path), exist_ok=True)
+         torch.save(mixed_block_precision, save_path)
+     model.config.use_cache = use_cache
+-    return quantizers
++    return quantizers, mixed_block_precision
+ 
+ def pack_model(model, save_path, bits, group_size, quantizers, block_bits):
+     import sys, os
+@@ -353,6 +357,21 @@ if __name__ == "__main__":
+     parser.add_argument(
+         "--pack", action="store_true", help="Whether to save the packed model."
+     )
++    parser.add_argument(
++        "--target_avg_bits", type=float, default=None,
++        help="Fractional average bits-per-weight target (e.g. 2.1/2.2). Promotes the "
++             "top-salience 128-groups from B to B+1 with a weight-exact global carry "
++             "so the realized model-wide average matches this target. Overrides SDBA.",
++    )
++    parser.add_argument(
++        "--fakequant_out", type=str, default=None,
++        help="Path to save the fake-quant (dequantized fp16) state_dict as a .pth, "
++             "loadable by our experiments/ppl_eval.py --mode uniform --checkpoint.",
++    )
++    parser.add_argument(
++        "--no_ppl_eval", action="store_true",
++        help="Skip SliM-LLM's built-in wikitext2/ptb/c4 PPL eval (we re-score with our harness).",
++    )
+ 
+     args = parser.parse_args()
+     print(args)
+@@ -386,10 +405,23 @@ if __name__ == "__main__":
+             model=args.model,
+             seqlen=model.seqlen,
+         )
+-        quantizers = quant_sequential(model, dataloader, device, block_precision)
++        if args.target_avg_bits is not None:
++            slim_gptq.reset_frac_alloc(args.target_avg_bits)
++        quantizers, mixed_block_precision = quant_sequential(model, dataloader, device, block_precision)
+         print("quantization time:", time.time() - tick, "s")
+-
+-    for dataset in ["wikitext2", "ptb", "c4"]:
++        if args.target_avg_bits is not None:
++            from export_fakequant import verify_avg_bits
++            stats = slim_gptq.frac_alloc_stats()
++            print("[frac-alloc] allocator running average:", stats)
++            realized = verify_avg_bits(model, mixed_block_precision, groupsize)
++            print(f"[frac-alloc] INDEPENDENT recomputed avg bits-per-weight = {realized:.6f} "
++                  f"(target {args.target_avg_bits}, |err|={abs(realized - args.target_avg_bits):.2e})")
++
++    if args.no_ppl_eval:
++        _ppl_datasets = []
++    else:
++        _ppl_datasets = ["wikitext2", "ptb", "c4"]
++    for dataset in _ppl_datasets:
+         dataloader, testloader = get_loaders(
+             dataset, seed=args.seed, seqlen=model.seqlen, model=args.model
+         )
+@@ -406,6 +438,10 @@ if __name__ == "__main__":
+         from eval_ppl_utils import zeroshot_evaluate
+         zeroshot_evaluate(model, args)
+ 
++    if args.fakequant_out is not None:
++        from export_fakequant import save_fakequant_state_dict
++        save_fakequant_state_dict(model, args.fakequant_out)
++
+     if args.save:
+         # save the packed results with mixed-precision
+         if args.pack:
+diff --git a/slim-llm/slim_gptq.py b/slim-llm/slim_gptq.py
+index 7deb096..5142527 100644
+--- a/slim-llm/slim_gptq.py
++++ b/slim-llm/slim_gptq.py
+@@ -13,14 +13,46 @@ index = 0
+ torch.backends.cuda.matmul.allow_tf32 = False
+ torch.backends.cudnn.allow_tf32 = False
+ 
++# -----------------------------------------------------------------------------
++# Fractional-budget allocation (added for the SliM-LLM head-to-head).
++# SliM-LLM's native SDBA forces #(+1-bit groups) == #(-1-bit groups) (symmetric
++# constraint, slim_gptq.py: high_bit_num==low_bit_num), so the per-tensor average
++# is always the integer base bit-width. To land the *global* average on a
++# fractional target (e.g. 2.1 / 2.2) we keep SliM-LLM's exact per-128-group
++# salience ranking (w^2/diag(Hinv)^2) but PROMOTE the top-salience groups from
++# the base bit-width B to B+1 (a {B, B+1} allocation) rather than the symmetric
++# {B-1, B, B+1}. Promotion (never demotion to B-1) is the highest-quality
++# faithful move when raising the average above an integer base, and it uses
++# SliM-LLM's own salience metric + GPTQ quantizer. A weight-exact global carry
++# steers the running bits-per-weight so the realized model-wide average matches
++# the target to <1e-3 under the SAME accounting we use (mean nominal quant bits,
++# group-scale side info excluded). See RUN_LLAMA13B.sh for the documented choice.
++_FRAC_ALLOC = {"target": None, "tot_w": 0.0, "tot_bits": 0.0}
++
++
++def reset_frac_alloc(target):
++    _FRAC_ALLOC["target"] = target
++    _FRAC_ALLOC["tot_w"] = 0.0
++    _FRAC_ALLOC["tot_bits"] = 0.0
++
++
++def frac_alloc_stats():
++    w = _FRAC_ALLOC["tot_w"]
++    return {
++        "target": _FRAC_ALLOC["target"],
++        "tot_weights": w,
++        "tot_bits": _FRAC_ALLOC["tot_bits"],
++        "realized_avg_bits": (_FRAC_ALLOC["tot_bits"] / w) if w > 0 else float("nan"),
++    }
++
+ '''
+ SliM-LLM implementation of GPTQ
+ '''
+ 
+ class SliMGPTQ:
+     def __init__(
+-        self, layer, quantizer, disable_gptq=False, layer_index=0, salient_block=-1, nonsalient_block=-1, 
+-        bit_width=2):
++        self, layer, quantizer, disable_gptq=False, layer_index=0, salient_block=-1, nonsalient_block=-1,
++        bit_width=2, target_avg_bits=None):
+         self.layer = layer
+         self.dev = self.layer.weight.device
+         W = layer.weight.data.clone()
+@@ -38,6 +70,7 @@ class SliMGPTQ:
+         self.salient_block = salient_block
+         self.nonsalient_block = nonsalient_block
+         self.bit_width = bit_width
++        self.target_avg_bits = target_avg_bits
+         self.block_errors = []
+         self.block_salience = []
+ 
+@@ -140,7 +173,46 @@ class SliMGPTQ:
+                 new_labels[i] = 0
+             for i in max_indices:
+                 new_labels[i] = 2
+-        else: 
++        elif self.target_avg_bits is not None:
++            # Fractional-budget promote-only allocation (see reset_frac_alloc).
++            block_salience = []
++            for blocki, col_st in enumerate(range(0, self.columns, blocksize)):
++                col_ed = min(col_st + blocksize, self.columns)
++                st = col_st
++                ed = col_ed
++                block_value = W[:, st:ed] ** 2 / (torch.diag(Hinv[st:ed, st:ed]).reshape((1, -1))) ** 2
++                block_salience.append(torch.sum(block_value).item())
++            nblocks = len(block_salience)
++            salience_array = np.array(block_salience)
++            new_labels = [1] * nblocks
++
++            b = self.bit_width
++            rows = self.rows
++            block_w = rows * blocksize                 # weights in a full 128-col group
++            W_this = rows * self.columns               # weights in this matrix
++            tot_w = _FRAC_ALLOC["tot_w"]
++            tot_bits = _FRAC_ALLOC["tot_bits"]
++            target = self.target_avg_bits
++            # weight-exact carry: bits still owed to hit `target` over all weights so far
++            needed_bits = target * (tot_w + W_this) - tot_bits
++            extra_needed = needed_bits - b * W_this    # bits above base to distribute
++            n_up = int(round(extra_needed / block_w))
++            n_up = max(0, min(nblocks, n_up))
++            if n_up > 0:
++                max_indices = salience_array.argsort()[-n_up:]
++                for i in max_indices:
++                    new_labels[i] = 2
++            # accumulate this matrix's EXACT assigned bits (nominal, group-scale excluded)
++            mat_bits = 0.0
++            for blocki, col_st in enumerate(range(0, self.columns, blocksize)):
++                col_ed = min(col_st + blocksize, self.columns)
++                ncol = col_ed - col_st
++                lbl = new_labels[blocki]
++                bit = b + (1 if lbl == 2 else (-1 if lbl == 0 else 0))
++                mat_bits += bit * rows * ncol
++            _FRAC_ALLOC["tot_bits"] = tot_bits + mat_bits
++            _FRAC_ALLOC["tot_w"] = tot_w + W_this
++        else:
+             if saved_block_precision is None:
+ 
+                 zipped = zip(*self.block_errors)

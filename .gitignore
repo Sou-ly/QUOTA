@@ -1,0 +1,21 @@
+# Large / generated artifacts — never commit (anchored to repo root)
+/out/
+/venv/
+/hf/
+*.pth
+*.pt
+*.safetensors
+__pycache__/
+*.pyc
+*.log
+*.err
+.pytest_cache/
+*.swp
+
+# Everything quota.py produces stays local.
+/results/
+.claude/
+
+# Local experiments, separate from the public source tree
+/reviews/
+.ruff_cache/

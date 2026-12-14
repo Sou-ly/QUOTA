@@ -1,0 +1,27 @@
+[submodule "third_party/qtip"]
+	path = third_party/qtip
+	url = https://github.com/Cornell-RelaxML/qtip
+[submodule "third_party/quip-sharp"]
+	path = third_party/quip-sharp
+	url = https://github.com/Cornell-RelaxML/quip-sharp
+[submodule "third_party/QuIP"]
+	path = third_party/QuIP
+	url = https://github.com/Cornell-RelaxML/QuIP
+[submodule "third_party/QuaRot"]
+	path = third_party/QuaRot
+	url = https://github.com/spcl/QuaRot
+[submodule "third_party/SpinQuant"]
+	path = third_party/SpinQuant
+	url = https://github.com/facebookresearch/SpinQuant
+[submodule "llm-awq"]
+	path = third_party/llm-awq
+	url = https://github.com/mit-han-lab/llm-awq
+[submodule "third_party/SliM-LLM"]
+	path = third_party/SliM-LLM
+	url = https://github.com/Aaronhuang-778/SliM-LLM
+[submodule "third_party/AMQ"]
+	path = third_party/AMQ
+	url = https://github.com/dlwns147/amq
+[submodule "owq"]
+	path = third_party/owq
+	url = https://github.com/xvyaward/owq.git

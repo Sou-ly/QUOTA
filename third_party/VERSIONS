@@ -1,0 +1,14 @@
+# Pinned upstream commits (also encoded as git submodules in .gitmodules).
+# In the supplementary archive the sources are vendored at exactly these
+# commits; llm-awq is not vendored (180 MB) — clone it if you want the AWQ
+# comparison.
+
+qtip                     https://github.com/Cornell-RelaxML/qtip                 e90c6688c8dfae326a3a81b5eb032db7c6680ec0
+quip-sharp               https://github.com/Cornell-RelaxML/quip-sharp           1d8f873e9a2a8b86b12bb1064c312c5689b77d98
+QuIP                     https://github.com/Cornell-RelaxML/QuIP                 ac92cfc7a22f6100009e2caf53bb72257d3f3184
+QuaRot                   https://github.com/spcl/QuaRot                          5008669b08c1f11f9b64d52d16fddd47ca754c5a
+SpinQuant                https://github.com/facebookresearch/SpinQuant           8f47aa3f00e8662caf1a484153920a07e5281c3a
+llm-awq                  https://github.com/mit-han-lab/llm-awq                  d6e797a42b9ef7778de8ee2352116e0f48a78d61
+SliM-LLM                 https://github.com/Aaronhuang-778/SliM-LLM              cfdf5ff9a1785ba93197761e47ea66b8786790f2
+AMQ                      https://github.com/dlwns147/amq                         618334902a5b43813607caf73025fc9595a55026
+owq                      https://github.com/xvyaward/owq.git                     03cfc9941cfbe951ca7dbc614c66bc625fbb9857

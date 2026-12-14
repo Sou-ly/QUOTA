@@ -1,0 +1,19 @@
+diff --git a/amq/utils/args.py b/amq/utils/args.py
+index 677075b..c475969 100644
+--- a/amq/utils/args.py
++++ b/amq/utils/args.py
+@@ -98,8 +98,12 @@ def add_search_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+     # General parameters
+     group.add_argument('--save_iter', type=int, default=1,
+                        help='Save results every n iterations')
+-    # group.add_argument('--result_file', type=str, default='results.json',
+-                    #    help='File name to save results')
++    # Upstream bug: this argparse entry is commented out, yet amq/search/optimizer.py:38
++    # does `self.result_file = args.result_file` and :199 writes to it, and
++    # scripts/amq_search.sh:67 passes `--result_file`. So amq_search.py cannot run as
++    # shipped (either "unrecognized arguments" or AttributeError). Restored verbatim.
++    group.add_argument('--result_file', type=str, default='results.json',
++                       help='File name to save results')
+     group.add_argument('--resume_path', type=str, default=None,
+                        help='Path to resume search from checkpoint')
+     

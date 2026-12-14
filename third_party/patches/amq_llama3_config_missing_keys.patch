@@ -1,0 +1,28 @@
+diff --git a/amq/configs/llama.json b/amq/configs/llama.json
+index fcf87e8..ca63767 100644
+--- a/amq/configs/llama.json
++++ b/amq/configs/llama.json
+@@ -82,6 +82,23 @@
+ 
+     "Meta-Llama-3-8B": {
+         "n_block": 32,
++        "pre_layer": [
++            "model.embed_tokens"
++        ],
++        "post_layer": [
++            "model.norm",
++            "lm_head",
++            "model.rotary_emb"
++        ],
++        "linear_shape": {
++            "self_attn.q_proj": [4096, 4096],
++            "self_attn.k_proj": [1024, 4096],
++            "self_attn.v_proj": [1024, 4096],
++            "self_attn.o_proj": [4096, 4096],
++            "mlp.gate_proj": [14336, 4096],
++            "mlp.up_proj": [14336, 4096],
++            "mlp.down_proj": [4096, 14336]
++        },
+         "n_linear": 7,
+         "n_layer": 2,
+         "layer": ["self_attn", "mlp"],

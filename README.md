@@ -8,6 +8,7 @@ to match the full-precision teacher under an average bit budget.
 At 2.2 bits per weight, QUOTA recovers a median of 78% of the accuracy gap
 between uniform 2-bit and 3-bit models across the 20 Qwen3 configurations below.
 
+- [Read the supplementary material (appendix)](supplement.pdf)
 - [Install the dependencies](#install)
 - [Reproduce an accuracy or perplexity result](#reproduce-a-cell)
 - [Run the fused CUDA kernels and reproduce decode throughput](kernels/README.md)

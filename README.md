@@ -180,3 +180,11 @@ python scripts/codebook_ldlq.py --selftest
 
 These checks run on CPU. See the [kernel guide](kernels/README.md) for the
 CUDA checks, model requirements and benchmark protocol.
+
+## License
+
+QUOTA is free to use, modify and redistribute, including for research, under
+the [GNU General Public License v3.0](LICENSE). The fused kernels adapt
+GPL-3.0 code from QTIP and QuIP#. `quota/supernet.py` retains its MIT license
+and copyright notice. The submodules in `third_party/` remain under their own
+upstream terms.
